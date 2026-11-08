@@ -15,7 +15,7 @@
  * are searched, the terminal remembers which one found it, and the window is
  * raised through System Events by the pid of the Ghostty that owns the session.
  */
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -41,6 +41,12 @@ export type TermSession = {
 	answer?: string;
 };
 
+/** Runs `ps` only if some session is alive and needs its parent looked up. */
+function lazyParents(): (pid: number) => number | undefined {
+	let map: Map<number, number> | null = null;
+	return (pid) => (map ??= parents()).get(pid);
+}
+
 function alive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
@@ -50,8 +56,28 @@ function alive(pid: number): boolean {
 	}
 }
 
-/** Live sessions in the state folder; files left by a dead claude are ignored. */
-export function readSessions(dir = STATE_DIR): TermSession[] {
+/** Each running pid's parent, from one `ps`; empty if ps fails (then nothing counts as orphaned). */
+function parents(): Map<number, number> {
+	const out = new Map<number, number>();
+	try {
+		const text = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid="], { timeout: 2000, encoding: "utf8" });
+		for (const line of text.split("\n")) {
+			const m = line.trim().match(/^(\d+)\s+(\d+)$/);
+			if (m) out.set(Number(m[1]), Number(m[2]));
+		}
+	} catch {
+		// keep the pid-alive check only
+	}
+	return out;
+}
+
+/**
+ * Live sessions in the state folder; files left by a dead claude are ignored, and so is
+ * an orphaned claude (parent is launchd). That happens when its terminal goes away under
+ * it, e.g. a Herdr server restart: the process lives on with no tab or pane to focus, so
+ * showing it only gives a key whose press always fails. `parentOf` is for tests.
+ */
+export function readSessions(dir = STATE_DIR, parentOf: (pid: number) => number | undefined = lazyParents()): TermSession[] {
 	let names: string[];
 	try {
 		names = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
@@ -62,7 +88,7 @@ export function readSessions(dir = STATE_DIR): TermSession[] {
 	for (const name of names) {
 		try {
 			const s = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as TermSession;
-			if (s.session_id && s.tty && s.pid && alive(s.pid)) out.push(s);
+			if (s.session_id && s.tty && s.pid && alive(s.pid) && parentOf(s.pid) !== 1) out.push(s);
 		} catch {
 			// half-written or foreign file
 		}

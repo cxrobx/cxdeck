@@ -18,6 +18,17 @@ test("state files: live pid kept, dead pid, junk and non-json ignored", () => {
 	assert.deepEqual(readSessions(path.join(dir, "missing")), []);
 });
 
+test("state files: an orphaned claude (parent is launchd) is ignored", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sdct-"));
+	const write = (name: string, body: unknown) => fs.writeFileSync(path.join(dir, name), JSON.stringify(body));
+	write("a.json", { session_id: "a", state: "done", since: "2026-10-24T10:00:00Z", cwd: "/x/y", tty: "/dev/ttys001", pid: process.pid });
+	assert.deepEqual(readSessions(dir, () => 1), []);
+	assert.deepEqual(readSessions(dir, () => 4242).map((s) => s.session_id), ["a"]);
+	assert.deepEqual(readSessions(dir, () => undefined).map((s) => s.session_id), ["a"]);
+	// the real lookup: this test process has a live parent
+	assert.deepEqual(readSessions(dir).map((s) => s.session_id), ["a"]);
+});
+
 test("titles lose Claude's spinner glyph", () => {
 	assert.equal(cleanTitle("✳ Prompt improvement history critique"), "Prompt improvement history critique");
 	assert.equal(cleanTitle("◐ Working on it"), "Working on it");
