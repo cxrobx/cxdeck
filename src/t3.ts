@@ -20,11 +20,27 @@ const POLL_MS = 2500;
 /** Threads untouched for longer than this are ignored, so long-forgotten unread ones don't pile up. */
 const WINDOW_MS = 7 * 24 * 3600 * 1000;
 
+/**
+ * T3 files a fork under its parent, so settling a thread settles its whole family in the
+ * sidebar while the forks' own settledOverride stays null. `settled_family` walks that tree
+ * down from every settled thread. A thread's parent is the run it was forked from, else its
+ * lineage parent (T3's own rule).
+ */
 const QUERY = `
+with recursive settled_family(id) as (
+  select thread_id from orchestration_v2_projection_threads
+  where json_extract(payload_json, '$.settledOverride') = 'settled'
+  union
+  select c.thread_id from orchestration_v2_projection_threads c
+  join settled_family s on s.id = coalesce(
+    case when json_extract(c.payload_json, '$.forkedFrom.type') = 'run' then json_extract(c.payload_json, '$.forkedFrom.threadId') end,
+    json_extract(c.payload_json, '$.lineage.parentThreadId'))
+)
 select t.thread_id, t.title,
   p.title as project,
   json_extract(t.payload_json, '$.lastVisitedAt') as last_visited,
   json_extract(t.payload_json, '$.settledAt') as settled_at,
+  (t.thread_id in (select id from settled_family)) as family_settled,
   json_extract(t.payload_json, '$.snoozedUntil') as snoozed_until,
   json_extract(t.payload_json, '$.lineage.relationshipToParent') as relation,
   r.status as run_status, r.completed_at,

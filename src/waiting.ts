@@ -110,6 +110,8 @@ export type T3Thread = {
 	/** T3's own "seen" mark, moved whenever the thread is open in a T3 window. */
 	last_visited: string | null;
 	settled_at: string | null;
+	/** 1 when T3 shows the thread under Settled: it or an ancestor it was forked from is settled. */
+	family_settled?: number | null;
 	snoozed_until: string | null;
 	/** "subagent" threads belong to a parent and never show on their own. */
 	relation: string | null;
@@ -139,7 +141,7 @@ export function t3Waiting(threads: T3Thread[], countDone: boolean, now = Date.no
 		} else {
 			const done = t(th.completed_at);
 			if (!countDone || !done || (th.run_status !== "completed" && th.run_status !== "failed")) continue;
-			if (done <= t(th.last_visited) || t(th.settled_at) >= done) continue;
+			if (done <= t(th.last_visited) || t(th.settled_at) >= done || th.family_settled) continue;
 			status = "done";
 			since = done;
 		}
@@ -166,7 +168,7 @@ export function t3StillOnYou(threads: T3Thread[], now = Date.now()): { key: stri
 	return threads
 		.filter((th) => {
 			const done = t(th.completed_at);
-			if (th.relation === "subagent" || t(th.snoozed_until) > now || th.pending_since) return false;
+			if (th.relation === "subagent" || t(th.snoozed_until) > now || th.pending_since || th.family_settled) return false;
 			if (!done || (th.run_status !== "completed" && th.run_status !== "failed")) return false;
 			return t(th.last_visited) >= done && t(th.settled_at) < done;
 		})

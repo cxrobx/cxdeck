@@ -33,6 +33,10 @@ step. Never merged into the waiting list. `src/on-you.ts`:
 - QuickAsk chats come from QuickAsk's own ring (`still-on-you` in status.json), not re-judged.
 - T3 threads come from T3's own settled mark (`t3StillOnYou`): seen, latest run finished,
   not settled. Unseen ones are on the waiting list instead, so a thread is never in both.
+  "Settled" means **the thread or any thread it was forked from** has `settledOverride:
+  "settled"`: T3 files forks under their parent, so settling a root hides the whole family
+  in its sidebar while the forks' own field stays null (`settled_family` CTE in `src/t3.ts`).
+  Applies to done and On you; a blocked fork still shows.
 - Key: press focuses the one shown, hold (≥600 ms) dismisses it until the session's next
   turn. Dial: rotate, press/tap focuses the one shown, long-touch dismisses it.
 - Several keys and dials on one device never repeat a session: keys place first (reading

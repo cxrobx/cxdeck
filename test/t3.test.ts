@@ -144,3 +144,27 @@ test("watcher: no database means no threads, and the environment id is read from
 	fs.writeFileSync(path.join(dir, "environment-id"), "env-placeholder\n");
 	assert.equal(w.environmentId(), "env-placeholder");
 });
+
+test("database: forks of a settled thread count as settled, like T3's sidebar; blocked ones still show", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sdt3-"));
+	const db = fakeT3(dir);
+	const thread = db.prepare("insert into orchestration_v2_projection_threads values (?, 'p1', ?, '2026-11-06T11:00:00Z', null, null, ?)");
+	const payload = (over: Record<string, unknown>) =>
+		JSON.stringify({ lastVisitedAt: "2026-11-06T11:30:00Z", settledAt: null, settledOverride: null, snoozedUntil: null, lineage: { relationshipToParent: null, parentThreadId: null }, ...over });
+	const fork = (parent: string) => ({ lineage: { relationshipToParent: "fork", parentThreadId: parent } });
+	thread.run("root", "Root", payload({ settledOverride: "settled", settledAt: "2026-11-06T11:30:00Z" }));
+	thread.run("child", "Child", payload(fork("root")));
+	thread.run("grandchild", "Grandchild", payload(fork("child")));
+	thread.run("unseen", "Unseen", payload({ ...fork("root"), lastVisitedAt: "2026-11-06T10:00:00Z" }));
+	thread.run("asking", "Asking", payload(fork("root")));
+	thread.run("runfork", "Run fork", payload({ forkedFrom: { type: "run", threadId: "root" } }));
+	thread.run("open", "Open root", payload({}));
+	thread.run("openchild", "Open child", payload(fork("open")));
+	const run = db.prepare("insert into orchestration_v2_projection_runs values (?, ?, 1, 'completed', '2026-11-06T11:00:00Z')");
+	for (const id of ["root", "child", "grandchild", "unseen", "asking", "runfork", "open", "openchild"]) run.run(`${id}1`, id);
+	db.prepare("insert into orchestration_v2_projection_runtime_requests values ('r1', 'asking', 'pending', '2026-11-06T11:20:00Z')").run();
+
+	const rows = readThreads(openDb(dir)!, NOW);
+	assert.deepEqual(t3StillOnYou(rows, NOW).map((i) => i.id).sort(), ["t3:open", "t3:openchild"]);
+	assert.deepEqual(t3Waiting(rows, true, NOW).map((i) => [i.id, i.status]), [["asking", "blocked"]]);
+});
