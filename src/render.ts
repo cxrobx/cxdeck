@@ -170,3 +170,19 @@ export function linkImage(label: string, container: string | null, color: string
 			chip,
 	);
 }
+
+/** Gold for the volume dial, distinct from the session colours. */
+export const VOLUME = { accent: "#e8c46a" } as const;
+
+/** Volume dial strip: header bar with the level, a 0-100 bar, MUTED in place of the bar when muted. */
+export function volumeStripImage(state: { level: number; muted: boolean } | null): string {
+	if (!state) {
+		return svg(200, 100, `<rect width="200" height="100" fill="${GROUND}"/>` + text(100, 58, "No output volume", 13, "#55555c", 600, "middle"));
+	}
+	const accent = state.muted ? MUTED : VOLUME.accent;
+	const fill = Math.round((180 * state.level) / 100);
+	const body = state.muted
+		? text(100, 72, "MUTED", 26, MUTED, 800, "middle", 2)
+		: `<rect x="10" y="58" width="180" height="16" fill="${GHOST}"/><rect x="10" y="58" width="${fill}" height="16" fill="${accent}"/>`;
+	return svg(200, 100, `<rect width="200" height="100" fill="${CARD}"/>` + headerBar(200, 24, accent, "VOLUME", `${state.level}`, 11) + body + text(10, 92, "push mutes", 10, FAINT, 600));
+}

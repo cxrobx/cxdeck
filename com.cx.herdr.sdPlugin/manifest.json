@@ -117,6 +117,29 @@
 				}
 			],
 			"UserTitleEnabled": false
+		},
+		{
+			"Name": "Volume dial",
+			"UUID": "com.cx.herdr.volume",
+			"Icon": "imgs/actions/volume/icon",
+			"Tooltip": "Output volume of the default output device. Rotate \u00b13, press or tap to mute.",
+			"Controllers": [
+				"Encoder"
+			],
+			"Encoder": {
+				"Icon": "imgs/actions/volume/icon",
+				"layout": "layouts/strip.json",
+				"TriggerDescription": {
+					"Rotate": "Volume \u00b13",
+					"Push": "Mute / unmute",
+					"Touch": "Mute / unmute"
+				}
+			},
+			"States": [
+				{
+					"Image": "imgs/actions/volume/key"
+				}
+			]
 		}
 	],
 	"Category": "CX Deck",
