@@ -42,6 +42,8 @@ select t.thread_id, t.title,
   json_extract(t.payload_json, '$.settledAt') as settled_at,
   (t.thread_id in (select id from settled_family)) as family_settled,
   json_extract(t.payload_json, '$.snoozedUntil') as snoozed_until,
+  json_extract(t.payload_json, '$.snoozedAt') as snoozed_at,
+  (json_extract(t.payload_json, '$.delegatedFrom.threadId') is not null) as delegated,
   json_extract(t.payload_json, '$.lineage.relationshipToParent') as relation,
   r.status as run_status, r.completed_at,
   (select min(q.created_at) from orchestration_v2_projection_runtime_requests q

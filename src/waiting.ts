@@ -113,6 +113,10 @@ export type T3Thread = {
 	/** 1 when T3 shows the thread under Settled: it or an ancestor it was forked from is settled. */
 	family_settled?: number | null;
 	snoozed_until: string | null;
+	/** When it was last snoozed. A snooze that ran out still hides it until something new happens. */
+	snoozed_at?: string | null;
+	/** 1 when an agent in another thread (often on another Mac) started it: a subagent by another name. */
+	delegated?: number | null;
 	/** "subagent" threads belong to a parent and never show on their own. */
 	relation: string | null;
 	/** The latest run's status and finish time. */
@@ -130,6 +134,14 @@ const t3Ref = (th: T3Thread) => (th.env ? `${th.env}/${th.thread_id}` : th.threa
 const t = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 
 /**
+ * Snoozed: still asleep, or woke with nothing new since it was snoozed (no run finished and
+ * no question asked after the snooze). T3 calls the second kind "Woke"; Chris put it away,
+ * so it stays off the deck until the thread does something.
+ */
+const snoozed = (th: T3Thread, now: number) =>
+	t(th.snoozed_until) > now || (!!th.snoozed_at && Math.max(t(th.completed_at), t(th.pending_since)) <= t(th.snoozed_at));
+
+/**
  * T3 Code threads: an unanswered approval or question is blocked; a run that finished
  * (or failed) after the thread was last open in T3 is done, unless the thread was
  * settled since or is snoozed. Working, interrupted and cancelled runs never show.
@@ -137,7 +149,9 @@ const t = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 export function t3Waiting(threads: T3Thread[], countDone: boolean, now = Date.now()): WaitingSession[] {
 	const out: WaitingSession[] = [];
 	for (const th of threads) {
-		if (th.relation === "subagent" || t(th.snoozed_until) > now) continue;
+		if (th.relation === "subagent" || snoozed(th, now)) continue;
+		// A delegated thread belongs to the agent that started it; only a question it asks you shows.
+		if (th.delegated && !th.pending_since) continue;
 		let status: "blocked" | "done";
 		let since: number;
 		if (th.pending_since) {
@@ -173,7 +187,7 @@ export function t3StillOnYou(threads: T3Thread[], now = Date.now()): { key: stri
 	return threads
 		.filter((th) => {
 			const done = t(th.completed_at);
-			if (th.relation === "subagent" || t(th.snoozed_until) > now || th.pending_since || th.family_settled) return false;
+			if (th.relation === "subagent" || th.delegated || snoozed(th, now) || th.pending_since || th.family_settled) return false;
 			if (!done || (th.run_status !== "completed" && th.run_status !== "failed")) return false;
 			return t(th.last_visited) >= done && t(th.settled_at) < done;
 		})

@@ -210,3 +210,23 @@ test("remote query: the sqlite3 CLI returns what the local reader does", () => {
 	const out = execFileSync("sqlite3", ["-readonly", "-json", path.join(dir, "statev2.sqlite")], { input: remoteSql(NOW), encoding: "utf8" });
 	assert.deepEqual(parseRemote(`env-r\n${out}`).threads, readThreads(openDb(dir)!, NOW).map((r) => ({ ...r, env: "env-r" })));
 });
+
+test("a snooze that ran out keeps the thread off the deck until it does something new", () => {
+	const seen = { last_visited: "2026-11-06T11:30:00Z" };
+	const woke = { snoozed_at: "2026-11-06T11:10:00Z", snoozed_until: "2026-11-06T11:50:00Z" };
+	// Run finished before the snooze: hidden from both lists, seen or not.
+	assert.deepEqual(t3StillOnYou([th("a", { ...seen, ...woke })], NOW), []);
+	assert.deepEqual(t3Waiting([th("b", woke)], true, NOW), []);
+	// A run that finished after the snooze, or a new question, brings it back.
+	assert.equal(t3Waiting([th("c", { ...woke, completed_at: "2026-11-06T11:55:00Z" })], true, NOW).length, 1);
+	assert.equal(t3Waiting([th("d", { ...woke, pending_since: "2026-11-06T11:20:00Z", run_status: "running", completed_at: null })], true, NOW).length, 1);
+	// Never snoozed: unchanged.
+	assert.equal(t3StillOnYou([th("e", seen)], NOW).length, 1);
+});
+
+test("a thread another agent delegated is a subagent: hidden unless it asks you something", () => {
+	const seen = { last_visited: "2026-11-06T11:30:00Z" };
+	assert.deepEqual(t3Waiting([th("a", { delegated: 1 })], true, NOW), []);
+	assert.deepEqual(t3StillOnYou([th("b", { ...seen, delegated: 1 })], NOW), []);
+	assert.equal(t3Waiting([th("c", { delegated: 1, pending_since: "2026-11-06T11:20:00Z" })], true, NOW)[0].status, "blocked");
+});

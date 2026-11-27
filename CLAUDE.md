@@ -38,6 +38,10 @@ step. Never merged into the waiting list. `src/on-you.ts`:
   "settled"`: T3 files forks under their parent, so settling a root hides the whole family
   in its sidebar while the forks' own field stays null (`settled_family` CTE in `src/t3.ts`).
   Applies to done and On you; a blocked fork still shows.
+- **Snoozed** hides a thread while the snooze runs *and* after it wakes (T3's "Woke"),
+  until a run finishes or a question arrives after `snoozedAt`. **Delegated** threads
+  (`delegatedFrom` set: an agent, often on the other Mac, started them) are subagents: hidden
+  unless blocked on a question.
 - Key: press focuses the one shown, hold (≥600 ms) dismisses it until the session's next
   turn. Dial: rotate, press/tap focuses the one shown, long-touch dismisses it.
 - Several keys and dials on one device never repeat a session: keys place first (reading
