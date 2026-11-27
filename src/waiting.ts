@@ -120,7 +120,12 @@ export type T3Thread = {
 	completed_at: string | null;
 	/** Oldest unanswered approval or question, if any. */
 	pending_since: string | null;
+	/** Set for another Mac's thread (RemoteT3Watcher): that Mac's T3 environment id. */
+	env?: string;
 };
+
+/** A thread's id on the deck: prefixed with its environment when it lives on another Mac. */
+const t3Ref = (th: T3Thread) => (th.env ? `${th.env}/${th.thread_id}` : th.thread_id);
 
 const t = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 
@@ -146,9 +151,9 @@ export function t3Waiting(threads: T3Thread[], countDone: boolean, now = Date.no
 			since = done;
 		}
 		out.push({
-			key: `t3:${th.thread_id}`,
+			key: `t3:${t3Ref(th)}`,
 			source: "t3",
-			id: th.thread_id,
+			id: t3Ref(th),
 			status,
 			title: th.title.trim() || "T3 thread",
 			repo: th.project ? `T3 · ${th.project}` : "T3 Code",
@@ -173,8 +178,8 @@ export function t3StillOnYou(threads: T3Thread[], now = Date.now()): { key: stri
 			return t(th.last_visited) >= done && t(th.settled_at) < done;
 		})
 		.map((th) => ({
-			key: `t3:${th.thread_id}`,
-			id: `t3:${th.thread_id}`,
+			key: `t3:${t3Ref(th)}`,
+			id: `t3:${t3Ref(th)}`,
 			title: th.title.trim() || "T3 thread",
 			repo: th.project ? `T3 · ${th.project}` : "T3 Code",
 			since: th.completed_at!,

@@ -9,7 +9,7 @@ import { raiseHerdrWindow } from "./ghostty";
 import { HerdrWatcher } from "./herdr";
 import { OnYou, type Turn } from "./on-you";
 import { openQuickAskChat, QuickAskWatcher } from "./quickask";
-import { openT3Thread, T3Watcher } from "./t3";
+import { openT3Thread, readRemoteHosts, RemoteT3Watcher, splitThreadRef, T3Watcher } from "./t3";
 import { claudeTermWaiting, herdrWaiting, orderWaiting, quickAskWaiting, t3StillOnYou, t3Waiting, type WaitingSession } from "./waiting";
 
 export type GlobalSettings = {
@@ -26,6 +26,8 @@ class Hub {
 	readonly quickAsk = new QuickAskWatcher();
 	readonly claudeTerm = new ClaudeTermWatcher();
 	readonly t3 = new T3Watcher();
+	/** Other Macs' T3 servers (the mini, read from the laptop), from ~/.config/cx-deck/t3-remotes.json. */
+	readonly t3Remote = readRemoteHosts().map((h) => new RemoteT3Watcher(h));
 	readonly onYou = new OnYou();
 	settings: GlobalSettings = {};
 	#listeners = new Set<Listener>();
@@ -51,10 +53,15 @@ class Hub {
 			...herdrWaiting(this.herdr.state.agents, countDone, stamp),
 			...quickAskWaiting(this.quickAsk.chats, countDone),
 			...claudeTermWaiting(terms, countDone),
-			...t3Waiting(this.t3.threads, countDone, now),
+			...t3Waiting(this.t3Threads, countDone, now),
 		];
 		for (const key of this.#firstSeen.keys()) if (!seen.has(key)) this.#firstSeen.delete(key);
 		return orderWaiting(items);
+	}
+
+	/** This Mac's T3 threads and every remote one, which carry their own environment id. */
+	get t3Threads() {
+		return [this.t3.threads, ...this.t3Remote.map((r) => r.threads)].flat();
 	}
 
 	start(): void {
@@ -70,6 +77,11 @@ class Hub {
 		this.quickAsk.start();
 		this.claudeTerm.start();
 		this.t3.start();
+		for (const r of this.t3Remote) {
+			r.on("change", () => this.#emit());
+			r.on("log", (m: string) => streamDeck.logger.warn(m));
+			r.start();
+		}
 		// Re-judged on every source change; the OnYou tick covers the 10-minute wait.
 		this.subscribe(() => this.onYou.refresh());
 		this.onYou.start(() => this.#onYouInputs());
@@ -95,11 +107,15 @@ class Hub {
 			return ok;
 		}
 		if (source === "t3") {
-			const ok = await openT3Thread(this.t3.environmentId(), id);
-			streamDeck.logger.info(`opened T3 thread ${id}: ${ok ? "ok" : "failed"}`);
+			const { env, thread } = splitThreadRef(id);
+			const err = await openT3Thread(env ?? this.t3.environmentId(), thread);
+			streamDeck.logger.info(`opened T3 thread ${id}: ${err ? `failed (${err})` : "ok"}`);
 			// T3 marks the thread seen once it is open; re-read now rather than on the next poll.
-			setTimeout(() => this.t3.refresh(), 1500);
-			return ok;
+			setTimeout(() => {
+				this.t3.refresh();
+				for (const r of this.t3Remote) r.refresh();
+			}, 1500);
+			return !err;
 		}
 		if (source === "quickask") {
 			const ok = await openQuickAskChat(id);
@@ -134,7 +150,7 @@ class Hub {
 			},
 			ready: [
 				...this.quickAsk.chats.filter((c) => c.state === "still-on-you").map((c) => ({ key: `quickask:${c.id}`, id: c.id, title: c.title, repo: "QuickAsk", since: c.since })),
-				...t3StillOnYou(this.t3.threads),
+				...t3StillOnYou(this.t3Threads),
 			],
 		};
 	}

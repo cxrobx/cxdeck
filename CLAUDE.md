@@ -12,6 +12,7 @@ has the user-facing behaviour and the mechanics of each source; read it first.
 | QuickAsk chats | `~/Library/Application Support/QuickAsk/status.json` (written by `~/Projects/quickask` `StatusFeed.swift`) | `open quickask://chat/<id>` |
 | Claude Code in plain Ghostty tabs | `~/.local/state/cx-deck/claude/*.json`, written by `~/.claude/hooks/cx-deck-state.sh` | focus that tab (marker-title match) |
 | T3 Code threads | `~/.t3/userdata/statev2.sqlite`, read-only via `node:sqlite` (`src/t3.ts`): pending runtime request = blocked, latest run finished after `lastVisitedAt` = done | `open t3code://threads/<environment-id>/<thread-id>` |
+| T3 threads on another Mac | hosts in `~/.config/cx-deck/t3-remotes.json`; same query over SSH via the `sqlite3` CLI (`RemoteT3Watcher`, `src/t3.ts`). Key is `t3:<env-id>/<thread-id>` | same link with *that* Mac's environment id; the local T3 app routes it |
 
 Each source merges in `src/hub.ts`; ordering and the blocked/done mapping are pure
 functions in `src/waiting.ts` (unit-tested).
@@ -49,6 +50,16 @@ step. Never merged into the waiting list. `src/on-you.ts`:
   belongs to an app in beta, so a T3 update can rename columns; the watcher then logs
   `T3 read failed` and shows no T3 threads. Fix the query in `src/t3.ts`, not around it.
   T3's Claude runs without a tty, so the cx-deck hook never records T3 sessions, by design.
+- **A stale Stream Deck app breaks every child process's system lookups.** After a week
+  up, the plugin's `open` (T3 links) failed and `ssh` said `No user exists for uid 501`
+  (`id` printed no username), while the same commands worked from a terminal. Restarting
+  the plugin doesn't help; quitting and relaunching the Stream Deck app does. Press logs
+  now carry the `open` error text.
+- **The remote T3 query must stay one SQL statement with one `?`**: `remoteSql()` inlines
+  the window start by replacing `> ?`, and `test/t3.test.ts` checks the CLI result equals
+  the local reader's.
+- **SSH control sockets live in `/tmp`, not `os.tmpdir()`**: the per-user temp path pushes
+  the socket path past macOS's 104-byte limit and ssh refuses to start.
 - **Developer mode is required**: run `npx streamdeck dev` once, or `streamdeck restart` is
   a silent no-op. A new action or a manifest rename shows only after restarting the
   Stream Deck app itself.

@@ -64,6 +64,15 @@ session seen, so it drops off; a blocked one stays until answered.
   the link launches it. A thread you have seen that is still unsettled in T3 goes to *On you* instead (no
   judging: T3's own settled mark decides), and leaves it when you settle or archive it.
 
+  **Threads on another Mac** (a laptop whose T3 app is connected to a mini's T3 server):
+  list that Mac in `~/.config/cx-deck/t3-remotes.json` as `{"hosts": ["user@host"]}`.
+  Every 5 s the plugin runs the same query there over SSH (`sqlite3 -readonly -json`,
+  one shared connection kept open in `/tmp/cxdeck-ssh-*`) and reads that Mac's
+  `environment-id`. Its threads show next to this Mac's and open with that environment
+  id, which this Mac's T3 app routes to the remote server. Mac unreachable = its threads
+  disappear until the next good read (one log line per outage). Leave the file out on
+  the Mac that runs the server, or its threads show twice.
+
 - **On you**: the hook also keeps each session's last prompt and the last answer
   (trimmed to its first 1,500 and last 2,500 characters), never for anything under
   `~/clients`. A turn that finished, that you've seen, and that sat untouched for 10

@@ -5,7 +5,7 @@
  * all the watching this needs. A press opens the thread with T3's deep link
  * t3code://threads/<environmentId>/<threadId>, which also marks it seen.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -52,6 +52,11 @@ left join orchestration_v2_projection_runs r on r.run_id = (
   select r2.run_id from orchestration_v2_projection_runs r2
   where r2.thread_id = t.thread_id order by r2.ordinal desc limit 1)
 where t.archived_at is null and t.deleted_at is null and t.updated_at > ?`;
+
+/** The same query for the sqlite3 CLI on another Mac, with the window's start inlined. */
+export function remoteSql(now = Date.now()): string {
+	return `${QUERY.replace("> ?", `> '${new Date(now - WINDOW_MS).toISOString()}'`)};\n`;
+}
 
 /** Every recent, live thread in the database, or none when it is missing or unreadable. */
 export function readThreads(db: DatabaseSync, now = Date.now()): T3Thread[] {
@@ -118,16 +123,124 @@ export class T3Watcher extends EventEmitter {
 	}
 }
 
+/**
+ * Where to read other Macs' T3 threads from: `{"hosts": ["user@host"]}` in
+ * ~/.config/cx-deck/t3-remotes.json. Absent on the Mac that hosts them, so it only reads its own.
+ */
+export const REMOTES_FILE = process.env.CX_DECK_T3_REMOTES ?? path.join(os.homedir(), ".config/cx-deck/t3-remotes.json");
+
+export function readRemoteHosts(file = REMOTES_FILE): string[] {
+	try {
+		const hosts = (JSON.parse(fs.readFileSync(file, "utf8")) as { hosts?: unknown }).hosts;
+		return Array.isArray(hosts) ? hosts.filter((h): h is string => typeof h === "string" && h.length > 0) : [];
+	} catch {
+		return [];
+	}
+}
+
+/** The remote command prints the environment id on its first line, then sqlite3's JSON rows (nothing for none). */
+export function parseRemote(out: string): { env: string; threads: T3Thread[] } {
+	const nl = out.indexOf("\n");
+	const env = (nl < 0 ? out : out.slice(0, nl)).trim();
+	if (!env) throw new Error("no environment id");
+	const body = nl < 0 ? "" : out.slice(nl + 1).trim();
+	const rows = body ? (JSON.parse(body) as T3Thread[]) : [];
+	return { env, threads: rows.map((r) => ({ ...r, env })) };
+}
+
+/**
+ * Threads of the T3 server on another Mac (the mini), read over SSH with the same query,
+ * read-only. Each thread carries that Mac's environment id, so its link opens it there
+ * through this Mac's T3 app. One shared SSH connection, so a poll costs one round trip.
+ */
+export class RemoteT3Watcher extends EventEmitter {
+	threads: T3Thread[] = [];
+	readonly host: string;
+	#poll: NodeJS.Timeout | null = null;
+	#busy = false;
+	#failing = false;
+
+	constructor(host: string) {
+		super();
+		this.host = host;
+	}
+
+	start(): void {
+		this.refresh();
+		this.#poll = setInterval(() => this.refresh(), REMOTE_POLL_MS);
+	}
+
+	stop(): void {
+		if (this.#poll) clearInterval(this.#poll);
+	}
+
+	refresh(): void {
+		if (this.#busy) return;
+		this.#busy = true;
+		runSsh(this.host, `cat ~/.t3/userdata/environment-id && sqlite3 -readonly -json ~/.t3/userdata/statev2.sqlite`, remoteSql())
+			.then((out) => {
+				const { threads } = parseRemote(out);
+				if (this.#failing) this.emit("log", `T3 on ${this.host}: reading again`);
+				this.#failing = false;
+				this.#set(threads);
+			})
+			.catch((e) => {
+				// Mini asleep, off the tailnet, or a T3 schema change: show none rather than stale ones.
+				if (!this.#failing) this.emit("log", `T3 on ${this.host} read failed: ${(e as Error).message}`);
+				this.#failing = true;
+				this.#set([]);
+			})
+			.finally(() => {
+				this.#busy = false;
+			});
+	}
+
+	#set(next: T3Thread[]): void {
+		if (JSON.stringify(next) === JSON.stringify(this.threads)) return;
+		this.threads = next;
+		this.emit("change", next);
+	}
+}
+
+const REMOTE_POLL_MS = 5000;
+
+function runSsh(host: string, command: string, input: string): Promise<string> {
+	// /tmp, not os.tmpdir(): the per-user temp path pushes a socket path past macOS's 104-byte limit.
+	const control = "/tmp/cxdeck-ssh-%C";
+	const args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ControlMaster=auto", "-o", `ControlPath=${control}`, "-o", "ControlPersist=600", host, command];
+	return new Promise((resolve, reject) => {
+		const child = spawn("/usr/bin/ssh", args, { stdio: ["pipe", "pipe", "pipe"] });
+		let out = "";
+		let err = "";
+		const timer = setTimeout(() => child.kill(), 10_000);
+		child.stdout.on("data", (d) => (out += d));
+		child.stderr.on("data", (d) => (err += d));
+		child.on("error", (e) => reject(e));
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			if (code === 0) resolve(out);
+			else reject(new Error(err.trim().split("\n").pop() || `ssh exited ${code}`));
+		});
+		child.stdin.end(input);
+	});
+}
+
+/** A waiting item's id: "<environmentId>/<threadId>" for another Mac's thread, the bare thread id for this Mac's. */
+export function splitThreadRef(ref: string): { env: string | null; thread: string } {
+	const slash = ref.indexOf("/");
+	return slash < 0 ? { env: null, thread: ref } : { env: ref.slice(0, slash), thread: ref.slice(slash + 1) };
+}
+
 export function threadLink(environmentId: string, threadId: string): string {
 	// ":" stays literal (ids like "mcp:<uuid>"): it is a plain path character, and the form T3 was checked with.
 	const seg = (v: string) => encodeURIComponent(v).replace(/%3A/gi, ":");
 	return `t3code://threads/${seg(environmentId)}/${seg(threadId)}`;
 }
 
-/** Opens the thread in T3 Code; with no environment id, just brings T3 Code forward. */
-export function openT3Thread(environmentId: string | null, threadId: string): Promise<boolean> {
+/** Opens the thread in T3 Code; with no environment id, just brings T3 Code forward. Resolves to an error message, or null. */
+export function openT3Thread(environmentId: string | null, threadId: string): Promise<string | null> {
 	const args = environmentId ? [threadLink(environmentId, threadId)] : ["-b", "com.t3tools.t3code"];
 	return new Promise((resolve) => {
-		execFile("/usr/bin/open", args, { timeout: 4000 }, (err) => resolve(!err));
+		execFile("/usr/bin/open", args, { timeout: 4000 }, (err, _out, stderr) => resolve(err ? `${err.message.trim()} ${String(stderr).trim()}`.trim() : null));
 	});
 }

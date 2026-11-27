@@ -5,7 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { openDb, readThreads, threadLink, T3Watcher } from "../src/t3.ts";
+import { execFileSync } from "node:child_process";
+
+import { openDb, parseRemote, readRemoteHosts, readThreads, remoteSql, splitThreadRef, threadLink, T3Watcher } from "../src/t3.ts";
 import { orderWaiting, quickAskWaiting, t3StillOnYou, t3Waiting, type T3Thread } from "../src/waiting.ts";
 
 const NOW = Date.parse("2026-11-06T12:00:00Z");
@@ -167,4 +169,44 @@ test("database: forks of a settled thread count as settled, like T3's sidebar; b
 	const rows = readThreads(openDb(dir)!, NOW);
 	assert.deepEqual(t3StillOnYou(rows, NOW).map((i) => i.id).sort(), ["t3:open", "t3:openchild"]);
 	assert.deepEqual(t3Waiting(rows, true, NOW).map((i) => [i.id, i.status]), [["asking", "blocked"]]);
+});
+
+test("another Mac's thread: keyed and linked by its environment, this Mac's keys unchanged", () => {
+	const remote = th("mcp:x", { env: "env-remote" });
+	assert.deepEqual(t3Waiting([th("a"), remote], true, NOW).map((i) => [i.key, i.id]), [
+		["t3:a", "a"],
+		["t3:env-remote/mcp:x", "env-remote/mcp:x"],
+	]);
+	const seen = { last_visited: "2026-11-06T11:30:00Z" };
+	assert.equal(t3StillOnYou([th("y", { ...seen, env: "env-remote" })], NOW)[0].key, "t3:env-remote/y");
+	assert.deepEqual(splitThreadRef("env-remote/mcp:x"), { env: "env-remote", thread: "mcp:x" });
+	assert.deepEqual(splitThreadRef("mcp:x"), { env: null, thread: "mcp:x" });
+});
+
+test("remote output: environment id line, then sqlite3 JSON rows or nothing", () => {
+	assert.deepEqual(parseRemote("env-r\n"), { env: "env-r", threads: [] });
+	const out = `env-r\n${JSON.stringify([th("a")])}\n`;
+	assert.deepEqual(parseRemote(out).threads, [{ ...th("a"), env: "env-r" }]);
+	assert.throws(() => parseRemote(""));
+});
+
+test("remote hosts file: missing or malformed means none", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sdt3-"));
+	const file = path.join(dir, "t3-remotes.json");
+	assert.deepEqual(readRemoteHosts(file), []);
+	fs.writeFileSync(file, "{nope");
+	assert.deepEqual(readRemoteHosts(file), []);
+	fs.writeFileSync(file, JSON.stringify({ hosts: ["user@placeholder-host", 3, ""] }));
+	assert.deepEqual(readRemoteHosts(file), ["user@placeholder-host"]);
+});
+
+test("remote query: the sqlite3 CLI returns what the local reader does", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sdt3-"));
+	const db = fakeT3(dir);
+	const payload = JSON.stringify({ lastVisitedAt: "2026-11-06T10:00:00Z", settledAt: null, snoozedUntil: null, lineage: { relationshipToParent: null } });
+	db.prepare("insert into orchestration_v2_projection_threads values ('a', 'p1', 'Alpha', '2026-11-06T11:00:00Z', null, null, ?)").run(payload);
+	db.prepare("insert into orchestration_v2_projection_threads values ('stale', 'p1', 'Stale', '2026-10-01T11:00:00Z', null, null, ?)").run(payload);
+	db.prepare("insert into orchestration_v2_projection_runs values ('a1', 'a', 1, 'completed', '2026-11-06T11:00:00Z')").run();
+	const out = execFileSync("sqlite3", ["-readonly", "-json", path.join(dir, "statev2.sqlite")], { input: remoteSql(NOW), encoding: "utf8" });
+	assert.deepEqual(parseRemote(`env-r\n${out}`).threads, readThreads(openDb(dir)!, NOW).map((r) => ({ ...r, env: "env-r" })));
 });
