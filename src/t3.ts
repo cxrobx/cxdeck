@@ -1,7 +1,7 @@
 /**
  * T3 Code threads, read straight from T3's own database at
  * ~/.t3/userdata/statev2.sqlite (read-only; T3 keeps it in WAL mode, so reading
- * never blocks it). The query takes a couple of milliseconds, so a short poll is
+ * never blocks it). The query takes about 150 ms at ~2,000 threads, so a short poll is
  * all the watching this needs. A press opens the thread with T3's deep link
  * t3code://threads/<environmentId>/<threadId>, which also marks it seen.
  */
@@ -25,16 +25,24 @@ const WINDOW_MS = 7 * 24 * 3600 * 1000;
  * sidebar while the forks' own settledOverride stays null. `settled_family` walks that tree
  * down from every settled thread. A thread's parent is the run it was forked from, else its
  * lineage parent (T3's own rule).
+ *
+ * `edges` parses each thread's JSON once and is materialized, so the walk joins plain
+ * columns. Doing the json_extract inside the recursive step reparsed every thread for every
+ * settled one: 12 s at 1,900 threads (2026-12-18), longer than POLL_MS, which pinned a core.
  */
 const QUERY = `
-with recursive settled_family(id) as (
-  select thread_id from orchestration_v2_projection_threads
-  where json_extract(payload_json, '$.settledOverride') = 'settled'
+with recursive edges(id, parent, settled) as materialized (
+  select thread_id,
+    coalesce(
+      case when json_extract(payload_json, '$.forkedFrom.type') = 'run' then json_extract(payload_json, '$.forkedFrom.threadId') end,
+      json_extract(payload_json, '$.lineage.parentThreadId')),
+    json_extract(payload_json, '$.settledOverride') = 'settled'
+  from orchestration_v2_projection_threads
+),
+settled_family(id) as (
+  select id from edges where settled
   union
-  select c.thread_id from orchestration_v2_projection_threads c
-  join settled_family s on s.id = coalesce(
-    case when json_extract(c.payload_json, '$.forkedFrom.type') = 'run' then json_extract(c.payload_json, '$.forkedFrom.threadId') end,
-    json_extract(c.payload_json, '$.lineage.parentThreadId'))
+  select e.id from edges e join settled_family s on s.id = e.parent
 )
 select t.thread_id, t.title,
   p.title as project,
